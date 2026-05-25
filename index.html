@@ -51,25 +51,6 @@
     #speed-label { font-size: 11px; color: rgba(255,255,255,.5); margin-top: 2px; }
     #height-hud { font-size: 13px; margin-top: 8px; color: rgba(255,255,255,.7); }
 
-    #crosshair {
-      position: fixed; top: 50%; left: 50%;
-      transform: translate(-50%,-50%);
-      width: 20px; height: 20px; pointer-events: none; display: none;
-    }
-    #crosshair::before, #crosshair::after {
-      content: ''; position: absolute; background: rgba(255,255,255,.6);
-    }
-    #crosshair::before { width: 2px; height: 100%; left: 9px; top: 0; }
-    #crosshair::after  { width: 100%; height: 2px; top: 9px; left: 0; }
-
-    #hint {
-      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
-      background: rgba(10,10,20,0.8); color: rgba(255,255,255,.8);
-      padding: 8px 16px; border-radius: 20px; font-size: 13px;
-      border: 1px solid rgba(255,255,255,.1); pointer-events: none;
-      display: none;
-    }
-
     #loading {
       position: fixed; inset: 0; background: #0a0a14;
       display: flex; align-items: center; justify-content: center;
@@ -83,6 +64,7 @@
 
 <!-- Build UI -->
 <div id="ui" style="display:none">
+  <img src="logo.jpg" style="width:100%; border-radius:8px; margin-bottom:12px; display:block; object-fit:cover;">
   <h1>🎢 MarcusMountain</h1>
 
   <div id="build-panel">
@@ -109,9 +91,6 @@
   <div id="speed-label">km/h</div>
   <div id="height-hud">Alt : 0 m</div>
 </div>
-
-<div id="crosshair"></div>
-<div id="hint">Bougez la souris pour regarder autour · Échap pour quitter</div>
 
 <script type="importmap">
 {
@@ -208,14 +187,6 @@ let rideSpeed = 0;
 const MIN_SPEED = 3;     // m/s
 const START_SPEED = 6;   // m/s
 const GRAVITY = 18;      // m/s² (exaggerated for fun)
-
-// Mouse-look offset relative to the track's local frame.
-// 0 = look straight along the track (the default view).
-// Accumulated by mouse input; persists across frames.
-let offsetYaw   = 0;
-let offsetPitch = 0;
-const LOOK_SENSITIVITY = 0.0022;
-const MAX_PITCH = Math.PI / 2 - 0.05;
 
 // Track geometry constants
 const RAIL_HALF_WIDTH = 0.55;
@@ -404,8 +375,6 @@ const btnExit      = document.getElementById('btn-exit');
 const buildPanel   = document.getElementById('build-panel');
 const ridePanel    = document.getElementById('ride-panel');
 const rideHUD      = document.getElementById('ride-hud');
-const crosshair    = document.getElementById('crosshair');
-const hint         = document.getElementById('hint');
 const speedVal     = document.getElementById('speed-val');
 const heightHUD    = document.getElementById('height-hud');
 
@@ -443,42 +412,27 @@ function startRide() {
   rideT = 0;
   rideSpeed = START_SPEED;
 
-  offsetYaw   = 0;   // 0 = straight along track
-  offsetPitch = 0;
-
   controls.enabled = false;
   buildPanel.style.display = 'none';
   ridePanel.style.display  = 'block';
   rideHUD.style.display    = 'block';
-  crosshair.style.display  = 'block';
-  hint.style.display       = 'block';
   previewSphere.visible    = false;
   previewLine.visible      = false;
   markerGroup.visible      = false;
-
-  // Grab pointer lock for free-look
-  renderer.domElement.requestPointerLock();
-
-  setTimeout(() => { hint.style.display = 'none'; }, 4000);
 }
 
 function exitRide() {
   if (mode !== 'ride') return;
   mode = 'build';
 
-  if (document.pointerLockElement) document.exitPointerLock();
-
   controls.enabled = true;
   buildPanel.style.display = 'block';
   ridePanel.style.display  = 'none';
   rideHUD.style.display    = 'none';
-  crosshair.style.display  = 'none';
-  hint.style.display       = 'none';
   markerGroup.visible      = true;
 
   // Reset build camera
   camera.up.set(0, 1, 0);
-  camera.rotation.set(0, 0, 0);
   camera.position.set(0, 25, 55);
   controls.target.set(0, 2, 0);
   controls.update();
@@ -488,16 +442,7 @@ function exitRide() {
 let mouseDownXY = null;
 let didDrag = false;
 
-// Pointer-lock free-look during ride
-document.addEventListener('mousemove', e => {
-  if (mode === 'ride' && document.pointerLockElement === renderer.domElement) {
-    offsetYaw   -= e.movementX * LOOK_SENSITIVITY;
-    offsetPitch -= e.movementY * LOOK_SENSITIVITY;
-    offsetPitch  = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, offsetPitch));
-    return;
-  }
-
-  // Build-mode preview
+renderer.domElement.addEventListener('mousemove', e => {
   if (mode !== 'build') return;
   if (mouseDownXY) {
     const dx = e.clientX - mouseDownXY.x, dy = e.clientY - mouseDownXY.y;
@@ -523,11 +468,6 @@ document.addEventListener('mousemove', e => {
   }
 });
 
-// Pointer lock released (Esc in browser) → exit ride
-document.addEventListener('pointerlockchange', () => {
-  if (!document.pointerLockElement && mode === 'ride') exitRide();
-});
-
 renderer.domElement.addEventListener('mousedown', e => {
   if (mode !== 'build') return;
   mouseDownXY = { x: e.clientX, y: e.clientY };
@@ -546,6 +486,7 @@ renderer.domElement.addEventListener('click', e => {
 });
 
 document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && mode === 'ride') { exitRide(); return; }
   if ((e.key === 'z' || e.key === 'Z') && (e.ctrlKey || e.metaKey) && mode === 'build') {
     e.preventDefault(); undoLastPoint();
   }
@@ -574,27 +515,15 @@ function updateRide(dt) {
   rideT += (rideSpeed / totalLen) * dt;
   if (rideT >= 1.0) { rideT = 0; rideSpeed = START_SPEED; }
 
-  // Camera position on track centre (eye height above rail)
+  // Camera: sit on the track, look ahead along it
   const pos = curve.getPoint(rideT);
   pos.y += 0.6;
+  const lookT  = Math.min(rideT + 0.008, 0.9999);
+  const lookPt = curve.getPoint(lookT);
+  lookPt.y += 0.6;
   camera.position.copy(pos);
-
-  // 1. Default orientation: the quaternion that makes the camera face along the track.
-  const tangent   = curve.getTangentAt(rideT).normalize();
-  const cartYaw   = Math.atan2(tangent.x, tangent.z);
-  const cartPitch = -Math.asin(Math.max(-1, Math.min(1, tangent.y)));
-  const trackQuat = new THREE.Quaternion()
-    .setFromEuler(new THREE.Euler(cartPitch, Math.PI + cartYaw, 0, 'YXZ'));
-
-  // 2. Mouse offset applied in the track's LOCAL frame (right-multiply = local space).
-  //    offsetYaw=0, offsetPitch=0  →  identity  →  camera just follows track.
-  const offQ = new THREE.Quaternion()
-    .setFromAxisAngle(new THREE.Vector3(0, 1, 0), offsetYaw)
-    .multiply(new THREE.Quaternion()
-      .setFromAxisAngle(new THREE.Vector3(1, 0, 0), offsetPitch));
-
-  // 3. Final = track * local-offset
-  camera.quaternion.copy(trackQuat).multiply(offQ);
+  camera.up.set(0, 1, 0);
+  camera.lookAt(lookPt);
 
   // HUD
   speedVal.textContent = Math.round(rideSpeed * 3.6);
