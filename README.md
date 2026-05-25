@@ -1,4 +1,6 @@
-# 🎢 Marcus Coaster
+# 🎢 Marcus Mountain
+
+![MarcusMountain](logo.jpg)
 
 A browser-based 3D rollercoaster builder and first-person rider, powered by [Three.js](https://threejs.org/).  
 Hosted as a static GitHub Page — no server needed.
