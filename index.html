@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Marcus Coaster 🎢</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { overflow: hidden; background: #000; font-family: system-ui, -apple-system, sans-serif; }
+    canvas { display: block; }
+
+    #ui {
+      position: fixed; top: 16px; left: 16px;
+      background: rgba(10,10,20,0.85); backdrop-filter: blur(8px);
+      color: #fff; padding: 16px; border-radius: 12px; width: 230px;
+      border: 1px solid rgba(255,255,255,0.12); user-select: none;
+    }
+    #ui h1 { font-size: 20px; font-weight: 700; margin-bottom: 14px; letter-spacing: -0.3px; }
+
+    .btn {
+      display: block; width: 100%; padding: 9px 12px; margin: 5px 0;
+      border: none; border-radius: 7px; cursor: pointer;
+      font-size: 13px; font-weight: 600; transition: opacity .15s, transform .1s;
+    }
+    .btn:hover { opacity: .88; }
+    .btn:active { transform: scale(.97); }
+    .btn:disabled { opacity: .35; cursor: not-allowed; transform: none; }
+    .btn-green  { background: #22c55e; color: #fff; }
+    .btn-red    { background: #ef4444; color: #fff; }
+    .btn-blue   { background: #3b82f6; color: #fff; }
+    .btn-yellow { background: #f59e0b; color: #fff; }
+    .btn-gray   { background: rgba(255,255,255,0.15); color: #fff; }
+
+    label { display: block; font-size: 12px; color: rgba(255,255,255,.65); margin: 12px 0 4px; }
+    input[type=range] { width: 100%; accent-color: #3b82f6; }
+
+    #status {
+      margin-top: 12px; padding: 9px 10px;
+      background: rgba(255,255,255,.07); border-radius: 8px;
+      font-size: 12px; line-height: 1.65; color: rgba(255,255,255,.75);
+    }
+
+    #ride-hud {
+      position: fixed; top: 16px; right: 16px;
+      background: rgba(10,10,20,0.85); backdrop-filter: blur(8px);
+      color: #fff; padding: 14px 18px; border-radius: 12px;
+      border: 1px solid rgba(255,255,255,0.12);
+      display: none; min-width: 130px;
+    }
+    #speed-val { font-size: 32px; font-weight: 700; line-height: 1; }
+    #speed-label { font-size: 11px; color: rgba(255,255,255,.5); margin-top: 2px; }
+    #height-hud { font-size: 13px; margin-top: 8px; color: rgba(255,255,255,.7); }
+
+    #crosshair {
+      position: fixed; top: 50%; left: 50%;
+      transform: translate(-50%,-50%);
+      width: 20px; height: 20px; pointer-events: none; display: none;
+    }
+    #crosshair::before, #crosshair::after {
+      content: ''; position: absolute; background: rgba(255,255,255,.6);
+    }
+    #crosshair::before { width: 2px; height: 100%; left: 9px; top: 0; }
+    #crosshair::after  { width: 100%; height: 2px; top: 9px; left: 0; }
+
+    #hint {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: rgba(10,10,20,0.8); color: rgba(255,255,255,.8);
+      padding: 8px 16px; border-radius: 20px; font-size: 13px;
+      border: 1px solid rgba(255,255,255,.1); pointer-events: none;
+      display: none;
+    }
+
+    #loading {
+      position: fixed; inset: 0; background: #0a0a14;
+      display: flex; align-items: center; justify-content: center;
+      color: #fff; font-size: 18px; z-index: 999;
+    }
+  </style>
+</head>
+<body>
+
+<div id="loading">Loading Three.js…</div>
+
+<!-- Build UI -->
+<div id="ui" style="display:none">
+  <h1>🎢 Coaster Builder</h1>
+
+  <div id="build-panel">
+    <label>Point Height: <strong id="height-val">5</strong> m</label>
+    <input type="range" id="height-slider" min="0" max="40" value="5" step="0.5">
+
+    <button class="btn btn-blue"   id="btn-undo"   disabled>↩ Undo Last</button>
+    <button class="btn btn-gray"   id="btn-clear"  disabled>🗑 Clear All</button>
+    <button class="btn btn-yellow" id="btn-preset">🎲 Load Demo</button>
+    <button class="btn btn-green"  id="btn-ride"   disabled>🚀 Ride!</button>
+
+    <div id="status">Click on the ground to place track points.<br>Need at least 4 points to ride.</div>
+  </div>
+
+  <div id="ride-panel" style="display:none">
+    <button class="btn btn-red" id="btn-exit">← Exit Ride</button>
+    <div style="margin-top:8px; font-size:11px; color:rgba(255,255,255,.45)">Press Esc or click to exit</div>
+  </div>
+</div>
+
+<!-- Ride HUD -->
+<div id="ride-hud">
+  <div id="speed-val">0</div>
+  <div id="speed-label">km/h</div>
+  <div id="height-hud">Alt: 0 m</div>
+</div>
+
+<div id="crosshair"></div>
+<div id="hint">Press Esc or click to exit the ride</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.158.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.158.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// ─── Renderer ─────────────────────────────────────────────────────────────────
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+document.body.appendChild(renderer.domElement);
+
+window.addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ─── Scene ────────────────────────────────────────────────────────────────────
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x6ab4f5);
+scene.fog = new THREE.FogExp2(0x9acff7, 0.006);
+
+// Lights
+const sun = new THREE.DirectionalLight(0xfff5e0, 1.5);
+sun.position.set(60, 100, 40);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 400;
+sun.shadow.camera.left = sun.shadow.camera.bottom = -120;
+sun.shadow.camera.right = sun.shadow.camera.top = 120;
+scene.add(sun);
+scene.add(new THREE.AmbientLight(0x88c0ff, 0.7));
+const hemi = new THREE.HemisphereLight(0x87ceeb, 0x4a7c30, 0.5);
+scene.add(hemi);
+
+// Ground
+const groundMat = new THREE.MeshLambertMaterial({ color: 0x4a8c50 });
+const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(600, 600, 1, 1), groundMat);
+groundMesh.rotation.x = -Math.PI / 2;
+groundMesh.receiveShadow = true;
+scene.add(groundMesh);
+
+// Grid overlay on ground
+const grid = new THREE.GridHelper(600, 120, 0x000000, 0x000000);
+grid.material.opacity = 0.06;
+grid.material.transparent = true;
+scene.add(grid);
+
+// Distant mountains (simple boxes for visual interest)
+function addMountain(x, z, h, r) {
+  const geo = new THREE.ConeGeometry(r, h, 8);
+  const mat = new THREE.MeshLambertMaterial({ color: 0x6b8f71 });
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, h / 2, z);
+  scene.add(m);
+}
+const mountainSeeds = [[-150,200,80,60],[-80,220,60,50],[200,-150,90,70],[220,60,70,55],
+  [-200,-100,75,65],[100,220,55,45],[-200,120,65,55],[180,-200,85,70]];
+mountainSeeds.forEach(([x,z,h,r]) => addMountain(x, z, h, r));
+
+// ─── Camera ───────────────────────────────────────────────────────────────────
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 1000);
+camera.position.set(0, 25, 55);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 2, 0);
+controls.maxPolarAngle = Math.PI / 2 - 0.02;
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.update();
+
+// ─── State ────────────────────────────────────────────────────────────────────
+let mode = 'build';
+let controlPoints = [];
+let curve = null;
+const FRAME_SAMPLES = 3000;
+
+let rideT = 0;
+let rideSpeed = 0;
+const MIN_SPEED = 3;     // m/s
+const START_SPEED = 6;   // m/s
+const GRAVITY = 18;      // m/s² (exaggerated for fun)
+
+// Track geometry constants
+const RAIL_HALF_WIDTH = 0.55;
+const RAIL_RADIUS = 0.065;
+const TIE_HALF_LEN = RAIL_HALF_WIDTH + 0.15;
+const PILLAR_INTERVAL = 8; // every N metres along track
+
+const trackGroup = new THREE.Group();
+scene.add(trackGroup);
+
+const markerGroup = new THREE.Group();
+scene.add(markerGroup);
+
+// Preview objects
+const previewSphereMat = new THREE.MeshLambertMaterial({ color: 0xffee44, transparent: true, opacity: 0.75 });
+const previewSphere = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 8), previewSphereMat);
+previewSphere.visible = false;
+scene.add(previewSphere);
+
+const previewLineMat = new THREE.LineBasicMaterial({ color: 0xffee44, transparent: true, opacity: 0.5 });
+const previewLineGeo = new THREE.BufferGeometry();
+previewLineGeo.setAttribute('position', new THREE.Float32BufferAttribute([0,0,0, 0,0,0], 3));
+const previewLine = new THREE.Line(previewLineGeo, previewLineMat);
+previewLine.visible = false;
+scene.add(previewLine);
+
+// ─── Raycasting ───────────────────────────────────────────────────────────────
+const raycaster = new THREE.Raycaster();
+const mouse2D = new THREE.Vector2();
+const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+function screenToGround(clientX, clientY) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  mouse2D.x =  ((clientX - rect.left) / rect.width)  * 2 - 1;
+  mouse2D.y = -((clientY - rect.top)  / rect.height) * 2 + 1;
+  raycaster.setFromCamera(mouse2D, camera);
+  const hit = new THREE.Vector3();
+  const ok = raycaster.ray.intersectPlane(groundPlane, hit);
+  return ok ? hit : null;
+}
+
+// ─── Track Construction ───────────────────────────────────────────────────────
+const markerMat = new THREE.MeshLambertMaterial({ color: 0xff3333 });
+const markerGeo = new THREE.SphereGeometry(0.55, 10, 8);
+
+const railMat  = new THREE.MeshLambertMaterial({ color: 0xd0d0d0 });
+const tieMat   = new THREE.MeshLambertMaterial({ color: 0x7a4f2a });
+const pillarMat = new THREE.MeshLambertMaterial({ color: 0x999999 });
+
+function railRight(t) {
+  // Perpendicular to tangent in XZ, giving horizontal rail separation
+  const tan = curve.getTangentAt(t);
+  const up = new THREE.Vector3(0, 1, 0);
+  let right = new THREE.Vector3().crossVectors(tan, up);
+  if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+  right.normalize();
+  return right;
+}
+
+function buildRailMesh(side, segments) {
+  const pts = [];
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const pt = curve.getPoint(t);
+    const right = railRight(t);
+    pts.push(pt.clone().addScaledVector(right, side * RAIL_HALF_WIDTH));
+  }
+  // Subsample — use every other point to avoid over-smoothing
+  const railCurve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.5);
+  const geo = new THREE.TubeGeometry(railCurve, segments, RAIL_RADIUS, 6, false);
+  const mesh = new THREE.Mesh(geo, railMat);
+  mesh.castShadow = true;
+  trackGroup.add(mesh);
+}
+
+function buildTies(segments) {
+  const tieGeo = new THREE.CylinderGeometry(0.07, 0.07, TIE_HALF_LEN * 2, 6);
+  const step = Math.max(1, Math.round(segments / 80));
+  for (let i = 0; i <= segments; i += step) {
+    const t = i / segments;
+    const pt = curve.getPoint(t);
+    const tan = curve.getTangentAt(t);
+    const right = railRight(t);
+
+    const tie = new THREE.Mesh(tieGeo, tieMat);
+    tie.position.copy(pt);
+
+    // Orient cylinder along `right`
+    const axis = new THREE.Vector3(0, 1, 0);
+    const q = new THREE.Quaternion().setFromUnitVectors(axis, right);
+    tie.quaternion.copy(q);
+
+    tie.castShadow = true;
+    trackGroup.add(tie);
+  }
+}
+
+function buildPillars() {
+  // Sample every PILLAR_INTERVAL metres along arc length
+  const totalLen = curve.getLength();
+  const numPillars = Math.floor(totalLen / PILLAR_INTERVAL);
+  for (let i = 0; i <= numPillars; i++) {
+    const t = curve.getUtoTmapping(i / numPillars);
+    const pt = curve.getPoint(t);
+    if (pt.y < 1.2) continue;
+
+    const h = pt.y;
+    const geo = new THREE.CylinderGeometry(0.12, 0.18, h, 7);
+    const mesh = new THREE.Mesh(geo, pillarMat);
+    mesh.position.set(pt.x, h / 2, pt.z);
+    mesh.castShadow = true;
+    trackGroup.add(mesh);
+  }
+}
+
+function rebuildTrack() {
+  while (trackGroup.children.length) trackGroup.remove(trackGroup.children[0]);
+  curve = null;
+
+  if (controlPoints.length < 2) return;
+
+  curve = new THREE.CatmullRomCurve3(controlPoints, false, 'catmullrom', 0.5);
+  const totalLen = curve.getLength();
+  const segments = Math.max(60, Math.round(totalLen * 3));
+
+  buildRailMesh( 1, segments);
+  buildRailMesh(-1, segments);
+  buildTies(segments);
+  buildPillars();
+}
+
+function addControlPoint(pos) {
+  controlPoints.push(pos.clone());
+  const m = new THREE.Mesh(markerGeo, markerMat);
+  m.position.copy(pos);
+  m.castShadow = true;
+  markerGroup.add(m);
+  rebuildTrack();
+  updateUI();
+}
+
+function undoLastPoint() {
+  if (!controlPoints.length) return;
+  controlPoints.pop();
+  markerGroup.remove(markerGroup.children[markerGroup.children.length - 1]);
+  rebuildTrack();
+  updateUI();
+}
+
+function clearAll() {
+  controlPoints = [];
+  while (markerGroup.children.length) markerGroup.remove(markerGroup.children[0]);
+  rebuildTrack();
+  updateUI();
+}
+
+// ─── Demo Preset ──────────────────────────────────────────────────────────────
+function loadDemo() {
+  clearAll();
+  const pts = [
+    new THREE.Vector3(  0,  5,   0),
+    new THREE.Vector3( 12, 14, -15),
+    new THREE.Vector3( 28,  4, -22),
+    new THREE.Vector3( 42, 22, -12),
+    new THREE.Vector3( 48, 26,   8),
+    new THREE.Vector3( 38, 10,  26),
+    new THREE.Vector3( 20,  4,  34),
+    new THREE.Vector3(  0, 16,  32),
+    new THREE.Vector3(-18,  5,  20),
+    new THREE.Vector3(-22, 12,   4),
+    new THREE.Vector3(-14,  6, -12),
+    new THREE.Vector3( -4,  5,  -4),
+  ];
+  pts.forEach(p => addControlPoint(p));
+}
+
+// ─── UI ───────────────────────────────────────────────────────────────────────
+const heightSlider = document.getElementById('height-slider');
+const heightVal    = document.getElementById('height-val');
+const statusDiv    = document.getElementById('status');
+const btnRide      = document.getElementById('btn-ride');
+const btnUndo      = document.getElementById('btn-undo');
+const btnClear     = document.getElementById('btn-clear');
+const btnPreset    = document.getElementById('btn-preset');
+const btnExit      = document.getElementById('btn-exit');
+const buildPanel   = document.getElementById('build-panel');
+const ridePanel    = document.getElementById('ride-panel');
+const rideHUD      = document.getElementById('ride-hud');
+const crosshair    = document.getElementById('crosshair');
+const hint         = document.getElementById('hint');
+const speedVal     = document.getElementById('speed-val');
+const heightHUD    = document.getElementById('height-hud');
+
+heightSlider.addEventListener('input', () => {
+  heightVal.textContent = heightSlider.value;
+});
+
+btnUndo.addEventListener('click', undoLastPoint);
+btnClear.addEventListener('click', clearAll);
+btnPreset.addEventListener('click', loadDemo);
+btnRide.addEventListener('click', startRide);
+btnExit.addEventListener('click', exitRide);
+
+function updateUI() {
+  const n = controlPoints.length;
+  btnRide.disabled  = n < 4;
+  btnUndo.disabled  = n === 0;
+  btnClear.disabled = n === 0;
+
+  if (n === 0) {
+    statusDiv.innerHTML = 'Click the ground to place track points.<br>You need at least 4 to ride.';
+  } else if (n < 4) {
+    statusDiv.innerHTML = `${n} point${n > 1 ? 's' : ''} placed — need ${4 - n} more.`;
+  } else {
+    const len = curve ? Math.round(curve.getLength()) : 0;
+    statusDiv.innerHTML = `${n} points · ${len} m of track<br>Ready to ride! 🚀`;
+  }
+}
+updateUI();
+
+// ─── Mode Switching ───────────────────────────────────────────────────────────
+function startRide() {
+  if (!curve || controlPoints.length < 4) return;
+  mode = 'ride';
+  rideT = 0;
+  rideSpeed = START_SPEED;
+
+  controls.enabled = false;
+  buildPanel.style.display = 'none';
+  ridePanel.style.display  = 'block';
+  rideHUD.style.display    = 'block';
+  crosshair.style.display  = 'block';
+  hint.style.display       = 'block';
+  previewSphere.visible    = false;
+  previewLine.visible      = false;
+  markerGroup.visible      = false;
+
+  setTimeout(() => { hint.style.display = 'none'; }, 3000);
+}
+
+function exitRide() {
+  mode = 'build';
+  controls.enabled = true;
+  buildPanel.style.display = 'block';
+  ridePanel.style.display  = 'none';
+  rideHUD.style.display    = 'none';
+  crosshair.style.display  = 'none';
+  hint.style.display       = 'none';
+  markerGroup.visible      = true;
+
+  // Reset build camera
+  camera.up.set(0, 1, 0);
+  camera.position.set(0, 25, 55);
+  controls.target.set(0, 2, 0);
+  controls.update();
+}
+
+// ─── Input ────────────────────────────────────────────────────────────────────
+let mouseDownXY = null;
+let didDrag = false;
+
+renderer.domElement.addEventListener('mousedown', e => {
+  mouseDownXY = { x: e.clientX, y: e.clientY };
+  didDrag = false;
+});
+
+renderer.domElement.addEventListener('mousemove', e => {
+  if (mouseDownXY) {
+    const dx = e.clientX - mouseDownXY.x, dy = e.clientY - mouseDownXY.y;
+    if (dx * dx + dy * dy > 16) didDrag = true;
+  }
+
+  if (mode !== 'build') return;
+
+  const hit = screenToGround(e.clientX, e.clientY);
+  if (!hit) { previewSphere.visible = false; previewLine.visible = false; return; }
+
+  hit.y = parseFloat(heightSlider.value);
+  previewSphere.position.copy(hit);
+  previewSphere.visible = true;
+
+  if (controlPoints.length > 0) {
+    const last = controlPoints[controlPoints.length - 1];
+    const pos = previewLineGeo.attributes.position;
+    pos.setXYZ(0, last.x, last.y, last.z);
+    pos.setXYZ(1, hit.x,  hit.y,  hit.z);
+    pos.needsUpdate = true;
+    previewLine.visible = true;
+  } else {
+    previewLine.visible = false;
+  }
+});
+
+renderer.domElement.addEventListener('mouseup', () => { mouseDownXY = null; });
+
+renderer.domElement.addEventListener('click', e => {
+  if (didDrag) return;
+
+  if (mode === 'ride') { exitRide(); return; }
+
+  const hit = screenToGround(e.clientX, e.clientY);
+  if (!hit) return;
+  hit.y = parseFloat(heightSlider.value);
+  addControlPoint(hit);
+});
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && mode === 'ride') exitRide();
+  if ((e.key === 'z' || e.key === 'Z') && (e.ctrlKey || e.metaKey) && mode === 'build') {
+    e.preventDefault(); undoLastPoint();
+  }
+});
+
+// ─── Ride Physics ─────────────────────────────────────────────────────────────
+function updateRide(dt) {
+  if (!curve) return;
+
+  const totalLen = curve.getLength();
+
+  // Compute slope: how much height changes per unit of arc length
+  const eps = 0.0005;
+  const tA = Math.max(0, rideT - eps);
+  const tB = Math.min(1, rideT + eps);
+  const pA = curve.getPoint(tA);
+  const pB = curve.getPoint(tB);
+  const arcDiff = curve.getLength() * (tB - tA);
+  const slope = arcDiff > 0 ? (pB.y - pA.y) / arcDiff : 0;
+
+  // Energy: speed up going down, slow going up
+  rideSpeed -= slope * GRAVITY * dt;
+  rideSpeed = Math.max(MIN_SPEED, Math.min(rideSpeed, 60));
+
+  // Advance along curve
+  rideT += (rideSpeed / totalLen) * dt;
+  if (rideT >= 1.0) { rideT = 0; rideSpeed = START_SPEED; }
+
+  // Camera position on track centre
+  const pos = curve.getPoint(rideT);
+  pos.y += 0.6; // eye height above track
+
+  // Look ahead
+  const lookT = Math.min(rideT + 0.008, 0.9999);
+  const lookPt = curve.getPoint(lookT);
+  lookPt.y += 0.6;
+
+  camera.position.copy(pos);
+  camera.up.set(0, 1, 0);
+  camera.lookAt(lookPt);
+
+  // HUD
+  speedVal.textContent = Math.round(rideSpeed * 3.6);
+  heightHUD.textContent = `Alt: ${Math.round(pos.y)} m`;
+}
+
+// ─── Animation Loop ───────────────────────────────────────────────────────────
+let prevTime = performance.now();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const now = performance.now();
+  const dt = Math.min((now - prevTime) / 1000, 0.05);
+  prevTime = now;
+
+  if (mode === 'ride') {
+    updateRide(dt);
+  } else {
+    controls.update();
+  }
+
+  renderer.render(scene, camera);
+}
+
+// ─── Boot ─────────────────────────────────────────────────────────────────────
+document.getElementById('loading').style.display = 'none';
+document.getElementById('ui').style.display = 'block';
+animate();
+</script>
+</body>
+</html>
