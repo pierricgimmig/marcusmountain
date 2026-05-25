@@ -51,6 +51,34 @@
     #speed-label { font-size: 11px; color: rgba(255,255,255,.5); margin-top: 2px; }
     #height-hud { font-size: 13px; margin-top: 8px; color: rgba(255,255,255,.7); }
 
+    /* ── Splash screen ── */
+    #splash {
+      position: fixed; inset: 0; z-index: 50;
+      background: #0a0a14;
+      display: none;
+      flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 36px;
+      padding: 24px;
+    }
+    #splash-logo {
+      /* As tall as the viewport allows once we subtract the button + gap */
+      max-height: calc(100vh - 140px);
+      max-width: 100%;
+      object-fit: contain;
+      border-radius: 16px;
+    }
+    #btn-play {
+      padding: 16px 56px;
+      background: #22c55e; color: #fff;
+      border: none; border-radius: 12px;
+      font-size: 22px; font-weight: 700; letter-spacing: .5px;
+      cursor: pointer; transition: opacity .15s, transform .1s;
+      flex-shrink: 0;
+    }
+    #btn-play:hover  { opacity: .88; }
+    #btn-play:active { transform: scale(.96); }
+
     #loading {
       position: fixed; inset: 0; background: #0a0a14;
       display: flex; align-items: center; justify-content: center;
@@ -62,9 +90,15 @@
 
 <div id="loading">Chargement…</div>
 
+<!-- Splash screen -->
+<div id="splash">
+  <img id="splash-logo" src="logo.jpg" alt="MarcusMountain">
+  <button id="btn-play">▶ Jouer</button>
+</div>
+
 <!-- Build UI -->
 <div id="ui" style="display:none">
-  <img src="logo.jpg" style="width:100%; border-radius:8px; margin-bottom:12px; display:block; object-fit:cover;">
+  <img src="small_logo.jpg" style="width:100%; border-radius:8px; margin-bottom:12px; display:block; object-fit:cover;">
   <h1>🎢 MarcusMountain</h1>
 
   <div id="build-panel">
@@ -549,9 +583,17 @@ function animate() {
 }
 
 // ─── Boot ─────────────────────────────────────────────────────────────────────
-document.getElementById('loading').style.display = 'none';
-document.getElementById('ui').style.display = 'block';
 animate();
+
+// Hide loading spinner, reveal splash screen
+document.getElementById('loading').style.display = 'none';
+document.getElementById('splash').style.display  = 'flex';
+
+// Play button: dismiss splash and start the game
+document.getElementById('btn-play').addEventListener('click', () => {
+  document.getElementById('splash').style.display = 'none';
+  document.getElementById('ui').style.display     = 'block';
+});
 </script>
 </body>
 </html>
