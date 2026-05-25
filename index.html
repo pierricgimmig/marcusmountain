@@ -209,9 +209,10 @@ const MIN_SPEED = 3;     // m/s
 const START_SPEED = 6;   // m/s
 const GRAVITY = 18;      // m/s² (exaggerated for fun)
 
-// Free-look (pointer lock)
-let lookYaw   = 0;  // extra horizontal rotation in ride mode
-let lookPitch = 0;  // extra vertical   rotation in ride mode
+// Ride camera: world-space Euler angles (YXZ order).
+// Initialized from track direction at ride start, then only changed by mouse.
+let rideYaw   = 0;
+let ridePitch = 0;
 const LOOK_SENSITIVITY = 0.0022;
 const MAX_PITCH = Math.PI / 2 - 0.05;
 
@@ -440,8 +441,12 @@ function startRide() {
   mode = 'ride';
   rideT = 0;
   rideSpeed = START_SPEED;
-  lookYaw   = 0;
-  lookPitch = 0;
+
+  // Seed the look angles from the track's initial direction so the first
+  // frame feels natural — after that, only mouse input updates them.
+  const t0 = curve.getTangentAt(0).normalize();
+  rideYaw   = Math.PI + Math.atan2(t0.x, t0.z);
+  ridePitch = -Math.asin(Math.max(-1, Math.min(1, t0.y)));
 
   controls.enabled = false;
   buildPanel.style.display = 'none';
@@ -488,9 +493,10 @@ let didDrag = false;
 // Pointer-lock free-look during ride
 document.addEventListener('mousemove', e => {
   if (mode === 'ride' && document.pointerLockElement === renderer.domElement) {
-    lookYaw   -= e.movementX * LOOK_SENSITIVITY;
-    lookPitch -= e.movementY * LOOK_SENSITIVITY;
-    lookPitch  = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, lookPitch));
+    // Accumulate directly into world-space angles; no track direction involved.
+    rideYaw   -= e.movementX * LOOK_SENSITIVITY;
+    ridePitch -= e.movementY * LOOK_SENSITIVITY;
+    ridePitch  = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, ridePitch));
     return;
   }
 
@@ -576,18 +582,12 @@ function updateRide(dt) {
   pos.y += 0.6;
   camera.position.copy(pos);
 
-  // Base orientation: align with track tangent (yaw + pitch from the track)
-  const tangent = curve.getTangentAt(rideT).normalize();
-  // Yaw: angle in XZ plane so camera faces the travel direction
-  const cartYaw   = Math.atan2(tangent.x, tangent.z);
-  // Pitch: natural up/down tilt of the track (negative = look up when going uphill)
-  const cartPitch = -Math.asin(Math.max(-1, Math.min(1, tangent.y)));
-
-  // Compose: track rotation + free-look offset from mouse
+  // Camera orientation is purely world-space, driven by accumulated mouse input.
+  // The track position moves the camera; the look direction is independent.
   camera.up.set(0, 1, 0);
   camera.rotation.order = 'YXZ';
-  camera.rotation.y = Math.PI + cartYaw + lookYaw;
-  camera.rotation.x = cartPitch + lookPitch;
+  camera.rotation.y = rideYaw;
+  camera.rotation.x = ridePitch;
   camera.rotation.z = 0;
 
   // HUD
