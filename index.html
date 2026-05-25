@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="fr">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Marcus Coaster 🎢</title>
+  <title>MarcusMountain 🎢</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body { overflow: hidden; background: #000; font-family: system-ui, -apple-system, sans-serif; }
@@ -79,27 +79,27 @@
 </head>
 <body>
 
-<div id="loading">Loading Three.js…</div>
+<div id="loading">Chargement…</div>
 
 <!-- Build UI -->
 <div id="ui" style="display:none">
-  <h1>🎢 Coaster Builder</h1>
+  <h1>🎢 MarcusMountain</h1>
 
   <div id="build-panel">
-    <label>Point Height: <strong id="height-val">5</strong> m</label>
+    <label>Hauteur du point : <strong id="height-val">5</strong> m</label>
     <input type="range" id="height-slider" min="0" max="40" value="5" step="0.5">
 
-    <button class="btn btn-blue"   id="btn-undo"   disabled>↩ Undo Last</button>
-    <button class="btn btn-gray"   id="btn-clear"  disabled>🗑 Clear All</button>
-    <button class="btn btn-yellow" id="btn-preset">🎲 Load Demo</button>
-    <button class="btn btn-green"  id="btn-ride"   disabled>🚀 Ride!</button>
+    <button class="btn btn-blue"   id="btn-undo"   disabled>↩ Annuler</button>
+    <button class="btn btn-gray"   id="btn-clear"  disabled>🗑 Tout effacer</button>
+    <button class="btn btn-yellow" id="btn-preset">🎲 Démo</button>
+    <button class="btn btn-green"  id="btn-ride"   disabled>🚀 Monter !</button>
 
-    <div id="status">Click on the ground to place track points.<br>Need at least 4 points to ride.</div>
+    <div id="status">Cliquez sur le sol pour placer des points.<br>Il faut au moins 4 points pour monter.</div>
   </div>
 
   <div id="ride-panel" style="display:none">
-    <button class="btn btn-red" id="btn-exit">← Exit Ride</button>
-    <div style="margin-top:8px; font-size:11px; color:rgba(255,255,255,.45)">Press Esc or click to exit</div>
+    <button class="btn btn-red" id="btn-exit">← Quitter</button>
+    <div style="margin-top:8px; font-size:11px; color:rgba(255,255,255,.45)">Échap pour quitter</div>
   </div>
 </div>
 
@@ -107,11 +107,11 @@
 <div id="ride-hud">
   <div id="speed-val">0</div>
   <div id="speed-label">km/h</div>
-  <div id="height-hud">Alt: 0 m</div>
+  <div id="height-hud">Alt : 0 m</div>
 </div>
 
 <div id="crosshair"></div>
-<div id="hint">Press Esc or click to exit the ride</div>
+<div id="hint">Bougez la souris pour regarder autour · Échap pour quitter</div>
 
 <script type="importmap">
 {
@@ -208,6 +208,12 @@ let rideSpeed = 0;
 const MIN_SPEED = 3;     // m/s
 const START_SPEED = 6;   // m/s
 const GRAVITY = 18;      // m/s² (exaggerated for fun)
+
+// Free-look (pointer lock)
+let lookYaw   = 0;  // extra horizontal rotation in ride mode
+let lookPitch = 0;  // extra vertical   rotation in ride mode
+const LOOK_SENSITIVITY = 0.0022;
+const MAX_PITCH = Math.PI / 2 - 0.05;
 
 // Track geometry constants
 const RAIL_HALF_WIDTH = 0.55;
@@ -418,12 +424,12 @@ function updateUI() {
   btnClear.disabled = n === 0;
 
   if (n === 0) {
-    statusDiv.innerHTML = 'Click the ground to place track points.<br>You need at least 4 to ride.';
+    statusDiv.innerHTML = 'Cliquez sur le sol pour placer des points.<br>Il faut au moins 4 points pour monter.';
   } else if (n < 4) {
-    statusDiv.innerHTML = `${n} point${n > 1 ? 's' : ''} placed — need ${4 - n} more.`;
+    statusDiv.innerHTML = `${n} point${n > 1 ? 's' : ''} placé${n > 1 ? 's' : ''} — encore ${4 - n}.`;
   } else {
     const len = curve ? Math.round(curve.getLength()) : 0;
-    statusDiv.innerHTML = `${n} points · ${len} m of track<br>Ready to ride! 🚀`;
+    statusDiv.innerHTML = `${n} points · ${len} m de rail<br>Prêt à monter ! 🚀`;
   }
 }
 updateUI();
@@ -434,6 +440,8 @@ function startRide() {
   mode = 'ride';
   rideT = 0;
   rideSpeed = START_SPEED;
+  lookYaw   = 0;
+  lookPitch = 0;
 
   controls.enabled = false;
   buildPanel.style.display = 'none';
@@ -445,11 +453,18 @@ function startRide() {
   previewLine.visible      = false;
   markerGroup.visible      = false;
 
-  setTimeout(() => { hint.style.display = 'none'; }, 3000);
+  // Grab pointer lock for free-look
+  renderer.domElement.requestPointerLock();
+
+  setTimeout(() => { hint.style.display = 'none'; }, 4000);
 }
 
 function exitRide() {
+  if (mode !== 'ride') return;
   mode = 'build';
+
+  if (document.pointerLockElement) document.exitPointerLock();
+
   controls.enabled = true;
   buildPanel.style.display = 'block';
   ridePanel.style.display  = 'none';
@@ -460,6 +475,7 @@ function exitRide() {
 
   // Reset build camera
   camera.up.set(0, 1, 0);
+  camera.rotation.set(0, 0, 0);
   camera.position.set(0, 25, 55);
   controls.target.set(0, 2, 0);
   controls.update();
@@ -469,18 +485,21 @@ function exitRide() {
 let mouseDownXY = null;
 let didDrag = false;
 
-renderer.domElement.addEventListener('mousedown', e => {
-  mouseDownXY = { x: e.clientX, y: e.clientY };
-  didDrag = false;
-});
+// Pointer-lock free-look during ride
+document.addEventListener('mousemove', e => {
+  if (mode === 'ride' && document.pointerLockElement === renderer.domElement) {
+    lookYaw   -= e.movementX * LOOK_SENSITIVITY;
+    lookPitch -= e.movementY * LOOK_SENSITIVITY;
+    lookPitch  = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, lookPitch));
+    return;
+  }
 
-renderer.domElement.addEventListener('mousemove', e => {
+  // Build-mode preview
+  if (mode !== 'build') return;
   if (mouseDownXY) {
     const dx = e.clientX - mouseDownXY.x, dy = e.clientY - mouseDownXY.y;
     if (dx * dx + dy * dy > 16) didDrag = true;
   }
-
-  if (mode !== 'build') return;
 
   const hit = screenToGround(e.clientX, e.clientY);
   if (!hit) { previewSphere.visible = false; previewLine.visible = false; return; }
@@ -501,13 +520,22 @@ renderer.domElement.addEventListener('mousemove', e => {
   }
 });
 
+// Pointer lock released (Esc in browser) → exit ride
+document.addEventListener('pointerlockchange', () => {
+  if (!document.pointerLockElement && mode === 'ride') exitRide();
+});
+
+renderer.domElement.addEventListener('mousedown', e => {
+  if (mode !== 'build') return;
+  mouseDownXY = { x: e.clientX, y: e.clientY };
+  didDrag = false;
+});
+
 renderer.domElement.addEventListener('mouseup', () => { mouseDownXY = null; });
 
 renderer.domElement.addEventListener('click', e => {
+  if (mode !== 'build') return;
   if (didDrag) return;
-
-  if (mode === 'ride') { exitRide(); return; }
-
   const hit = screenToGround(e.clientX, e.clientY);
   if (!hit) return;
   hit.y = parseFloat(heightSlider.value);
@@ -515,7 +543,6 @@ renderer.domElement.addEventListener('click', e => {
 });
 
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && mode === 'ride') exitRide();
   if ((e.key === 'z' || e.key === 'Z') && (e.ctrlKey || e.metaKey) && mode === 'build') {
     e.preventDefault(); undoLastPoint();
   }
@@ -544,22 +571,28 @@ function updateRide(dt) {
   rideT += (rideSpeed / totalLen) * dt;
   if (rideT >= 1.0) { rideT = 0; rideSpeed = START_SPEED; }
 
-  // Camera position on track centre
+  // Camera position on track centre (eye height above rail)
   const pos = curve.getPoint(rideT);
-  pos.y += 0.6; // eye height above track
-
-  // Look ahead
-  const lookT = Math.min(rideT + 0.008, 0.9999);
-  const lookPt = curve.getPoint(lookT);
-  lookPt.y += 0.6;
-
+  pos.y += 0.6;
   camera.position.copy(pos);
+
+  // Base orientation: align with track tangent (yaw + pitch from the track)
+  const tangent = curve.getTangentAt(rideT).normalize();
+  // Yaw: angle in XZ plane so camera faces the travel direction
+  const cartYaw   = Math.atan2(tangent.x, tangent.z);
+  // Pitch: natural up/down tilt of the track (negative = look up when going uphill)
+  const cartPitch = -Math.asin(Math.max(-1, Math.min(1, tangent.y)));
+
+  // Compose: track rotation + free-look offset from mouse
   camera.up.set(0, 1, 0);
-  camera.lookAt(lookPt);
+  camera.rotation.order = 'YXZ';
+  camera.rotation.y = Math.PI + cartYaw + lookYaw;
+  camera.rotation.x = cartPitch + lookPitch;
+  camera.rotation.z = 0;
 
   // HUD
   speedVal.textContent = Math.round(rideSpeed * 3.6);
-  heightHUD.textContent = `Alt: ${Math.round(pos.y)} m`;
+  heightHUD.textContent = `Alt : ${Math.round(pos.y)} m`;
 }
 
 // ─── Animation Loop ───────────────────────────────────────────────────────────
